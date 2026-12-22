@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Аквариум</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main>
+      <header><h1 id="title">Аквариум</h1><div id="actions"></div></header>
+      <div id="space">
+        <div id="stage">
+          <canvas id="aquarium"></canvas>
+          <div id="handles"></div>
+          <div id="selection" hidden></div>
+        </div>
+      </div>
+      <p id="message" role="status"></p>
+      <div id="preview"></div>
+    </main>
+    <aside id="panel"></aside>
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>

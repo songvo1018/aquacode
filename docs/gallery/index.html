@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Аквариум — визуальная приёмка</title>
+    <style>
+      :root { color-scheme: dark; font: 14px/1.45 system-ui, sans-serif; color: #cfe3e0; background: #02060e; }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; }
+      header { max-width: 1400px; margin: 0 auto 18px; }
+      h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+      p { margin: 0; color: #8fb8b5; }
+      main { display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr)); gap: 18px; max-width: 1400px; margin: 0 auto; }
+      figure { margin: 0; background: #04101c; border: 1px solid #154f62; border-radius: 4px; overflow: hidden; }
+      a { display: block; background: #02060e; }
+      img { display: block; width: 100%; height: auto; }
+      figcaption { padding: 10px 12px; color: #cfe3e0; }
+      figcaption small { display: block; color: #8fb8b5; margin-top: 2px; }
+      @media print { :root { color-scheme: light; background: white; color: black; } body { padding: 0; } p, figcaption small { color: #555; } figure { break-inside: avoid; border-color: #ccc; } a { background: white; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Визуальная приёмка</h1>
+      <p>На каждом листе — все шесть видов кораллов в пяти состояниях: росток, половина, взрослый, угасание и скелет. Нажмите на лист, чтобы открыть его в полном размере.</p>
+    </header>
+    <main>
+      <figure>
+        <a href="depth-day.png"><img src="depth-day.png" alt="Тема «Глубина», день: шесть видов в пяти состояниях" /></a>
+        <figcaption>Глубина · день<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+      <figure>
+        <a href="depth-night.png"><img src="depth-night.png" alt="Тема «Глубина», ночь: шесть видов в пяти состояниях" loading="lazy" /></a>
+        <figcaption>Глубина · ночь<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+      <figure>
+        <a href="amber-day.png"><img src="amber-day.png" alt="Тема «Янтарный монитор», день: шесть видов в пяти состояниях" loading="lazy" /></a>
+        <figcaption>Янтарный монитор · день<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+      <figure>
+        <a href="amber-night.png"><img src="amber-night.png" alt="Тема «Янтарный монитор», ночь: шесть видов в пяти состояниях" loading="lazy" /></a>
+        <figcaption>Янтарный монитор · ночь<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+      <figure>
+        <a href="neon-day.png"><img src="neon-day.png" alt="Тема «Неон», день: шесть видов в пяти состояниях" loading="lazy" /></a>
+        <figcaption>Неон · день<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+      <figure>
+        <a href="neon-night.png"><img src="neon-night.png" alt="Тема «Неон», ночь: шесть видов в пяти состояниях" loading="lazy" /></a>
+        <figcaption>Неон · ночь<small>Росток · половина · взрослый · угасание · скелет</small></figcaption>
+      </figure>
+    </main>
+  </body>
+</html>

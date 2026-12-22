@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Аквариум</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <canvas id="aquarium"></canvas>
+    <details id="panel" open>
+      <summary>Настройки просмотра</summary>
+      <div id="controls"></div>
+    </details>
+    <pre id="tv" hidden></pre>
+    <script>
+      // Без современного синтаксиса: сообщение должно появиться даже в старом браузере
+      if (/\/tv\/?$/.test(location.pathname)) {
+        var box = document.getElementById("tv");
+        box.hidden = false;
+        document.getElementById("panel").style.display = "none";
+        box.textContent = "Запуск…\n" + navigator.userAgent;
+        window.onerror = function (message) { box.textContent = "Ошибка: " + message + "\n" + navigator.userAgent; };
+      }
+    </script>
+    <script type="module" src="/src/demo/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Визуальная приёмка</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Визуальная приёмка</h1>
+        <div class="controls">
+          <label>Вид <select id="species"></select></label>
+          <label>Состояние <select id="state"></select></label>
+          <label>Тема <select id="theme"></select></label>
+          <label>Время <select id="time"></select></label>
+        </div>
+      </header>
+      <div id="stage"><canvas id="aquarium"></canvas></div>
+      <p id="caption"></p>
+    </main>
+    <script type="module" src="/src/gallery/main.ts"></script>
+  </body>
+</html>

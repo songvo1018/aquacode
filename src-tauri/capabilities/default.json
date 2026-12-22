@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Окна обоев и редактора слушают событие смены режима качества.",
+  "windows": ["*"],
+  "permissions": ["core:event:default"]
+}

@@ -1,0 +1,20 @@
+:root { color-scheme: dark; font: 14px/1.4 system-ui, sans-serif; color: #cfe3e0; background: #02060e; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #02060e; }
+body { overflow: hidden; }
+main { display: flex; flex-direction: column; gap: 12px; min-height: 100vh; padding: 14px 18px 12px; }
+header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.controls label { display: flex; align-items: center; gap: 6px; color: #8fb8b5; }
+select { padding: 4px 6px; font: inherit; color: inherit; background: #02060e; border: 1px solid #1f6675; border-radius: 3px; }
+#stage { position: relative; width: min(100%, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; background: #02060e; }
+#aquarium { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#caption { margin: 0; text-align: center; color: #8fb8b5; min-height: 20px; }
+#caption.error { color: #ffab7d; }
+
+/* Режим снимка: холст 1920×1080 без элементов страницы */
+html.shot, html.shot body { width: 1920px; height: 1080px; overflow: hidden; }
+html.shot main { display: block; width: 1920px; height: 1080px; padding: 0; }
+html.shot header, html.shot #caption { display: none; }
+html.shot #stage { width: 1920px; height: 1080px; margin: 0; aspect-ratio: auto; }
