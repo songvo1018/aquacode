@@ -84,20 +84,28 @@ const renderer = new Renderer(canvas, DEPTH);
 const scene = new Scene(renderer);
 let file = makeFile();
 let model = createModel(file);
+// В режиме снимка размер известен сразу, не ждём ResizeObserver
+let pixels = shot ? { w: 1920, h: 1080 } : { w: 0, h: 0 };
 
 function render(): void {
+  if (pixels.w === 0 || pixels.h === 0) return;
+  scene.resize(pixels, 10 * devicePixelRatio);
   renderer.setTheme(themeById(theme));
   // Фиксированное время: снимки должны быть воспроизводимыми
   const stateInfo = STATES.find((s) => s.id === state)!;
   const timeInfo = TIMES.find((t) => t.id === time)!;
-  scene.draw(model, { p: stateInfo.p, fade: 0 }, {
+  const age = { p: stateInfo.p, fade: 0 };
+  const view = {
     time: 12.5,
     hour: timeInfo.hour,
     dawn: 7,
     sunset: 21,
     current: file.generation.current,
     lamps: file.lamps,
-  });
+  };
+  // Рендерер чередует свет/фон и кораллы; два кадра подряд дают полную картину и на паузе
+  scene.draw(model, age, view);
+  scene.draw(model, age, view);
   const label = `${strings.editor.species[species]} · ${stateInfo.label} · ${strings.themes[theme] ?? theme} · ${timeInfo.label}`;
   caption.textContent = label;
   document.title = label;
@@ -113,7 +121,10 @@ function updateParams(): void {
   history.replaceState(null, "", `${location.pathname}?${next}`);
 }
 
-observePixels(canvas, () => render());
+observePixels(canvas, (size) => {
+  pixels = size;
+  render();
+});
 
 for (const key of ["species", "state", "theme", "time"] as const) {
   controls[key].addEventListener("change", () => {
@@ -130,5 +141,7 @@ for (const key of ["species", "state", "theme", "time"] as const) {
   });
 }
 
+// Снимок должен быть готов сразу после загрузки, не дожидаясь кадра браузера
+if (shot) render();
 // Страховочный кадр: ResizeObserver может не сработать в необычном окружении
 requestAnimationFrame(render);

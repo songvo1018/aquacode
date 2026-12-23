@@ -28,6 +28,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
 const only = (key, all) => (args[key] ? all.filter((x) => args[key].split(",").includes(x)) : all);
 const concurrency = Math.max(1, Number(process.env.GALLERY_CONCURRENCY) || 2);
 const screenshotBudget = Number(process.env.GALLERY_BUDGET) || 3500;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const chrome = [
   process.env.CHROME,
@@ -98,11 +99,13 @@ async function run(job) {
   const profile = await mkdtemp(path.join(os.tmpdir(), "aquacode-gallery-"));
   try {
     await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.rm(out, { force: true });
     await new Promise((resolve, reject) => {
       const child = spawn(chrome, [
         "--headless=new",
         // Страница только локальная; в некоторых средах собственная песочница Chrome не запускается
         "--no-sandbox",
+        "--enable-unsafe-swiftshader",
         "--hide-scrollbars",
         "--no-first-run",
         "--no-default-browser-check",
@@ -122,7 +125,27 @@ async function run(job) {
         else reject(new Error(`код ${code}, сигнал ${signal ?? "нет"}`));
       });
     });
-    if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error("снимок не создан");
+    // Chrome иногда дописывает файл уже после выхода процесса, и под нагрузкой это не мгновенно
+    let size = 0;
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      try {
+        if (fs.statSync(out).size > 0) {
+          await sleep(150);
+          size = fs.statSync(out).size;
+          break;
+        }
+      } catch {
+        // файла ещё нет
+      }
+      await sleep(100);
+    }
+    if (size === 0) throw new Error("снимок не создан");
+    if (size < 20_000) throw new Error(`снимок подозрительно мал: ${size} байт`);
+    const head = await readFile(out);
+    if (head.length < 24 || head.readUInt32BE(16) !== 1920 || head.readUInt32BE(20) !== 1080) {
+      throw new Error("неверный размер снимка");
+    }
   } catch (error) {
     throw new Error(`${job.theme}/${job.time}/${job.species}-${job.state}: ${error.message}`);
   } finally {
@@ -136,11 +159,20 @@ const failed = [];
 async function worker() {
   while (next < jobs.length) {
     const job = jobs[next++];
-    try {
-      await run(job);
-    } catch (error) {
-      failed.push(error.message);
-      console.error(`Ошибка: ${error.message}`);
+    let ok = false;
+    for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+      try {
+        await run(job);
+        ok = true;
+      } catch (error) {
+        if (attempt < 3) {
+          console.warn(`Повтор (${attempt}/3): ${error.message}`);
+          await sleep(500);
+        } else {
+          failed.push(error.message);
+          console.error(`Ошибка: ${error.message}`);
+        }
+      }
     }
     done++;
     if (done % 10 === 0 || done === jobs.length) console.log(`${done}/${jobs.length}`);
