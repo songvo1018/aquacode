@@ -240,14 +240,45 @@ describe("файл", () => {
 
   it("новая версия и повреждения не открываются", () => {
     const text = serialize(make());
-    expect(parseFile(text.replace('"schemaVersion": 1', '"schemaVersion": 2'))).toEqual({ ok: false, reason: "newer" });
+    expect(parseFile(text.replace('"schemaVersion": 3', '"schemaVersion": 4'))).toEqual({ ok: false, reason: "newer" });
     for (const bad of ["", "[]", text.slice(0, -20), text.replace('"rebirth": true', '"rebirth": 1'), "\0".repeat(50)])
       expect(parseFile(bad)).toEqual({ ok: false, reason: "corrupt" });
   });
 
   it("старая версия мигрирует", () => {
-    const old = serialize(make()).replace('"schemaVersion": 1', '"schemaVersion": 0').replace('"name"', '"title"');
-    const result = parseFile(old, { 0: ({ title, ...rest }) => ({ ...rest, name: title }) });
-    expect(result).toMatchObject({ ok: true, migratedFrom: 0, file: { name: "Тест", schemaVersion: 1 } });
+    const old = serialize(make()).replace('"schemaVersion": 3', '"schemaVersion": 0').replace('"name"', '"title"');
+    const result = parseFile(old, {
+      0: ({ title, ...rest }) => ({ ...rest, name: title }),
+      1: (o) => ({ ...o, fish: [] }),
+      2: (o) => ({ ...o, urchins: [] }),
+    });
+    expect(result).toMatchObject({ ok: true, migratedFrom: 0, file: { name: "Тест", schemaVersion: 3, fish: [], urchins: [] } });
+  });
+
+  it("файл версии 1 получает рыб и ежей", () => {
+    const { fish, urchins, ...v1 } = { ...make(), schemaVersion: 1 };
+    const result = parseFile(JSON.stringify(v1));
+    expect(result).toMatchObject({ ok: true, migratedFrom: 1 });
+    if (!result.ok) return;
+    expect(result.file.fish).toHaveLength(6);
+    expect(result.file.urchins).toHaveLength(4);
+    expect(new Set(result.file.fish.map((f) => f.layer))).toEqual(new Set([0, 1, 2]));
+  });
+
+  it("файл версии 2 получает ежей", () => {
+    const { urchins, ...v2 } = { ...make(), schemaVersion: 2 };
+    const result = parseFile(JSON.stringify(v2));
+    expect(result).toMatchObject({ ok: true, migratedFrom: 2 });
+    if (!result.ok) return;
+    expect(result.file.fish).toHaveLength(6);
+    expect(result.file.urchins).toHaveLength(4);
+  });
+
+  it("рыбы и ежи переживают смену жизни", () => {
+    const file = make();
+    const next = advance(file, T0 + LIFE);
+    expect(next.fish).toEqual(file.fish);
+    expect(next.urchins).toEqual(file.urchins);
+    expect(JSON.stringify(next.legacy)).not.toContain('"f1"');
   });
 });

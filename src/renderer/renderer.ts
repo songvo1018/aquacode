@@ -1,11 +1,14 @@
+import { MAX_FISH } from "../core/fish";
+import { createRng } from "../core/random";
 import { groundAt } from "../core/relief";
-import type { AquariumState, CoralShape, LampData, Relief } from "../core/types";
+import type { AquariumState, CoralShape, FishState, LampData, Relief } from "../core/types";
 import { buildAtlas, nearestCell, type CellSize } from "./atlas";
 import { placeBubbles } from "./bubbles";
 import { createDoubleTarget, createProgram, createTarget, createTexture, deleteTarget, type Program, type Target } from "./gl";
 import { CORAL_RAMPS, LAMP_RAMPS, paletteBytes, rampIndex, type Theme } from "./palette";
 import {
-  BACKDROP_FS, BUBBLES, CELLS_FS, CORAL_FS, CORAL_VS, FULLSCREEN_VS, LIGHT_FS, MAX_LAMPS, OUTPUT_FS, OUTPUT_VS,
+  BACKDROP_FS, BUBBLES, CELLS_FS, CORAL_FS, CORAL_VS, FISH_FS, FISH_VS, FULLSCREEN_VS, LIGHT_FS, MAX_LAMPS, OUTPUT_FS,
+  OUTPUT_VS,
 } from "./shaders";
 
 export interface FrameView {
@@ -26,9 +29,12 @@ export interface FrameView {
 export const parallaxAt = (time: number, rows: number) => (Math.sin(time * 0.05) * PARALLAX_CELLS) / (rows * 2);
 
 const FLOATS_PER_PART = 15;
+const FLOATS_PER_FISH = 8;
 /** Амплитуда параллакса в ячейках */
 const PARALLAX_CELLS = 1.8;
 const LAMP_TYPES = { ambient: 0, spot: 1, point: 2 } as const;
+/** Удаление от экрана: рыба в дальней плоскости меньше ближней */
+const FISH_SCALE = [0.65, 0.85, 1.15] as const;
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -42,18 +48,37 @@ export function daylight(hour: number, dawn: number, sunset: number): { day: num
   return { day, dusk: Math.min(1, bump(dawn + 0.1, 0.8) * 0.75 + bump(sunset - 0.3, 0.95)) };
 }
 
-interface Targets { light: Target; backdrop: Target; coral: Target; cells: [Target, Target] }
+interface FishMotion {
+  layer: number;
+  ramp: number;
+  size: number;
+  direction: number;
+  speed: number;
+  lane: number;
+  sway: number;
+  vertical: number;
+  phase: number;
+  offset: number;
+}
+
+interface Targets { light: Target; backdrop: Target; coral: Target; fish: Target; cells: [Target, Target] }
 
 export class Renderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly light: Program;
   private readonly backdrop: Program;
   private readonly coral: Program;
+  private readonly fish: Program;
   private readonly cells: Program;
   private readonly output: Program;
   private readonly vao: WebGLVertexArrayObject;
+  private readonly fishVao: WebGLVertexArrayObject;
   private readonly emptyVao: WebGLVertexArrayObject;
   private readonly partsBuffer: WebGLBuffer;
+  private readonly fishBuffer: WebGLBuffer;
+  private readonly fishData = new Float32Array(MAX_FISH * FLOATS_PER_FISH);
+  private fishMotions: FishMotion[] = [];
+  private fishCount = 0;
   private palette: WebGLTexture | null = null;
   private theme = "";
   private relief: WebGLTexture | null = null;
@@ -88,6 +113,7 @@ export class Renderer {
     this.light = createProgram(gl, FULLSCREEN_VS, LIGHT_FS);
     this.backdrop = createProgram(gl, FULLSCREEN_VS, BACKDROP_FS);
     this.coral = createProgram(gl, CORAL_VS, CORAL_FS);
+    this.fish = createProgram(gl, FISH_VS, FISH_FS);
     this.cells = createProgram(gl, FULLSCREEN_VS, CELLS_FS);
     this.output = createProgram(gl, OUTPUT_VS, OUTPUT_FS);
     this.setTheme(theme);
@@ -102,6 +128,17 @@ export class Renderer {
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, FLOATS_PER_PART * 4, offset * 4);
       gl.vertexAttribDivisor(i, 1);
     });
+
+    this.fishVao = gl.createVertexArray()!;
+    this.fishBuffer = gl.createBuffer()!;
+    gl.bindVertexArray(this.fishVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fishBuffer);
+    [[4, 0], [4, 4]].forEach(([size, offset], i) => {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, FLOATS_PER_FISH * 4, offset * 4);
+      gl.vertexAttribDivisor(i, 1);
+    });
+    gl.bindVertexArray(this.emptyVao);
   }
 
   get grid() {
@@ -140,8 +177,8 @@ export class Renderer {
     this.cols = Math.ceil(width / cell.w);
     this.rows = Math.ceil(height / cell.h);
     if (this.targets) {
-      const { light, backdrop, coral, cells } = this.targets;
-      for (const t of [light, backdrop, coral, ...cells]) deleteTarget(gl, t);
+      const { light, backdrop, coral, fish, cells } = this.targets;
+      for (const t of [light, backdrop, coral, fish, ...cells]) deleteTarget(gl, t);
     }
     const sw = this.cols * 2;
     const sh = this.rows * 4;
@@ -152,6 +189,7 @@ export class Renderer {
       light,
       backdrop: createTarget(gl, sw, sh),
       coral: createDoubleTarget(gl, sw, sh),
+      fish: createTarget(gl, sw, sh),
       cells: [createTarget(gl, this.cols, this.rows, true), createTarget(gl, this.cols, this.rows, true)],
     };
     this.hasPrevious = false;
@@ -173,7 +211,7 @@ export class Renderer {
     this.ground = state.relief;
     // От дальнего слоя к ближнему, внутри слоя порядок сохраняется
     const back = new Set(state.backdrop);
-    const all: CoralShape[] = [...state.backdrop, ...state.corals].sort((a, b) => a.layer - b.layer);
+    const all: CoralShape[] = [...state.backdrop, ...state.urchins, ...state.corals].sort((a, b) => a.layer - b.layer);
     this.partCount = all.reduce((n, c) => n + c.parts.length, 0);
     const data = new Float32Array(this.partCount * FLOATS_PER_PART);
     let i = 0;
@@ -192,7 +230,55 @@ export class Renderer {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
     this.decline = state.decline;
     this.focusX = state.focusX;
+    this.fishMotions = state.fish.slice(0, MAX_FISH).map((f) => this.motionOf(f)).sort((a, b) => a.layer - b.layer);
     this.stale = true;
+  }
+
+  /** Скорость, полоса и фаза каждой рыбы — детерминированная функция от seed. */
+  private motionOf(f: FishState): FishMotion {
+    const rng = createRng(f.seed);
+    const layer = Math.max(0, Math.min(2, Math.floor(f.layer)));
+    const band = layer === 0 ? [0.16, 0.34] : layer === 1 ? [0.22, 0.42] : [0.28, 0.50];
+    return {
+      layer,
+      ramp: rampIndex(CORAL_RAMPS, f.colorSlot),
+      size: f.size,
+      direction: rng.next() < 0.5 ? 1 : -1,
+      speed: rng.range(0.018, 0.028) * (0.8 + 0.2 * layer),
+      lane: rng.range(band[0], band[1]),
+      sway: rng.range(0.012, 0.028) * (1 + 0.15 * layer),
+      vertical: rng.range(0.35, 0.65),
+      phase: rng.range(0, Math.PI * 2),
+      offset: rng.next(),
+    };
+  }
+
+  /** Заполняет буфер рыб на текущий момент времени. */
+  private prepareFish(time: number, aspect: number, parallax: number): number {
+    const data = this.fishData;
+    const margin = 0.12;
+    const span = aspect + 2 * margin;
+    let n = 0;
+    for (const f of this.fishMotions) {
+      if (n >= MAX_FISH) break;
+      const drift = f.layer === 0 ? parallax : f.layer === 1 ? parallax * 0.5 : 0;
+      let x = (f.offset * span + f.direction * time * f.speed) % span;
+      if (x < 0) x += span;
+      x = x - margin + drift;
+      const y = f.lane + f.sway * Math.sin(time * f.vertical + f.phase * 1.7);
+      const scale = FISH_SCALE[f.layer] ?? 1;
+      const i = n * FLOATS_PER_FISH;
+      data[i] = x;
+      data[i + 1] = y;
+      data[i + 2] = 0.060 * f.size * scale;
+      data[i + 3] = 0.047 * f.size * scale;
+      data[i + 4] = f.direction;
+      data[i + 5] = f.ramp;
+      data[i + 6] = f.phase;
+      data[i + 7] = f.layer;
+      n++;
+    }
+    return n;
   }
 
   private setLamps(u: Program["u"]): void {
@@ -281,6 +367,23 @@ export class Renderer {
       }
     }
 
+    // 1в. Рыбы: свой слой, потому что они движутся каждый кадр и не входят в модель кораллов
+    this.fishCount = this.prepareFish(view.time, aspect, parallax);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targets.fish.fbo);
+    gl.viewport(0, 0, sw, sh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (this.fishCount > 0) {
+      const u = begin(this.fish, targets.fish, sw, sh);
+      gl.uniform2f(u.uScene, sw, sh);
+      bind(0, targets.light.tex, u.uLight);
+      gl.bindVertexArray(this.fishVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.fishBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, this.fishData.subarray(0, this.fishCount * FLOATS_PER_FISH), gl.DYNAMIC_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.fishCount);
+      gl.bindVertexArray(this.emptyVao);
+    }
+
     // 2. Ячейки
     const previous = targets.cells[this.current];
     this.current ^= 1;
@@ -291,7 +394,9 @@ export class Renderer {
     bind(2, targets.coral.extra!, u.uCoralLook);
     bind(3, previous.tex, u.uPrevious);
     bind(4, targets.light.tex, u.uLight);
+    bind(5, targets.fish.tex, u.uFish);
     gl.uniform1i(u.uHasPrevious, this.hasPrevious ? 1 : 0);
+    gl.uniform1i(u.uHasFish, this.fishCount > 0 ? 1 : 0);
     gl.uniform1f(u.uDusk, dusk);
     gl.uniform2f(u.uGrid, this.cols, this.rows);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

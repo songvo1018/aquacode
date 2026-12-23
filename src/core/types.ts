@@ -56,6 +56,33 @@ export interface BackdropCoral extends CoralBase {
   age: number;
 }
 
+/** Рыба хранится в файле, а её положение и покачивание вычисляются из времени. */
+export interface FishData {
+  id: string;
+  /** 0 – дальняя плоскость, 1 – средняя, 2 – ближняя */
+  layer: number;
+  colorSlot: number;
+  variant: number;
+  size: number;
+}
+
+/** Зерно движения добавляется к рыбе при построении модели и в файл не попадает. */
+export interface FishState extends FishData {
+  seed: number;
+}
+
+/** Морской ёж живёт на дне, его положение и форма не зависят от жизни. */
+export interface UrchinData {
+  id: string;
+  /** 0–1 по ширине аквариума */
+  x: number;
+  /** 0 – дальняя плоскость, 1 – средняя, 2 – ближняя */
+  layer: number;
+  colorSlot: number;
+  variant: number;
+  size: number;
+}
+
 export type Edit =
   | { type: "plant"; coral: CoralData }
   | { type: "move"; coralId: string; x: number; layer: number }
@@ -107,6 +134,10 @@ export interface AquariumFile {
   generation: { density: number; species: Species[]; current: number };
   lamps: LampData[];
   backdrop: BackdropCoral[];
+  /** Рыбы живут поверх смены жизней: они не входят в журнал и наследие. */
+  fish: FishData[];
+  /** Морские ежи на дне, тоже поверх смены жизней. */
+  urchins: UrchinData[];
   journal: JournalEntry[];
   /** Слои от старых к новым */
   legacy: { sedimentLevel: number; layers: LegacyLayer[] };
@@ -137,6 +168,10 @@ export interface AquariumState {
   corals: CoralShape[];
   /** Фоновые кораллы */
   backdrop: CoralShape[];
+  /** Рыбы: параметры движения и цвета, положение считается рендерером по времени */
+  fish: FishState[];
+  /** Морские ежи на дне */
+  urchins: CoralShape[];
   /** Главный коралл: у его основания тень и пузыри, 0–1 по ширине */
   focusX: number;
   /** Угасание воды: 0 – расцвет, 1 – конец жизни */

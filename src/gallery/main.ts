@@ -32,6 +32,9 @@ const timeIds = TIMES.map((t) => t.id);
 
 const params = new URLSearchParams(location.search);
 const shot = params.has("shot");
+/** На живой странице рыбы включены по умолчанию; ?fish=0 их убирает, а в снимке они только по ?fish=1 */
+const showFish = params.get("fish") === "1" || (params.get("fish") !== "0" && !shot);
+const showUrchins = params.get("urchins") === "1" || (params.get("urchins") !== "0" && !shot);
 
 function pick<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
   const value = params.get(name);
@@ -70,6 +73,7 @@ const makeFile = (): AquariumFile => ({
   ...createFile({
     id: `gallery-${species}`, name: "", rootSeed: 123456789, now: Date.UTC(2026, 11, 23),
     density: 0, species: [species], current: 0.4, theme, lamps: [lamp],
+    fish: showFish ? undefined : [], urchins: showUrchins ? undefined : [],
   }),
   journal: [{
     id: 1, p: 0, type: "plant",
@@ -84,6 +88,8 @@ const renderer = new Renderer(canvas, DEPTH);
 const scene = new Scene(renderer);
 let file = makeFile();
 let model = createModel(file);
+// Время анимации: на снимке закреплено, на живой странице идёт
+let seconds = 12.5;
 // В режиме снимка размер известен сразу, не ждём ResizeObserver
 let pixels = shot ? { w: 1920, h: 1080 } : { w: 0, h: 0 };
 
@@ -91,12 +97,12 @@ function render(): void {
   if (pixels.w === 0 || pixels.h === 0) return;
   scene.resize(pixels, 10 * devicePixelRatio);
   renderer.setTheme(themeById(theme));
-  // Фиксированное время: снимки должны быть воспроизводимыми
+  // На снимке время закреплено, на живой странице его обновляет animate()
   const stateInfo = STATES.find((s) => s.id === state)!;
   const timeInfo = TIMES.find((t) => t.id === time)!;
   const age = { p: stateInfo.p, fade: 0 };
   const view = {
-    time: 12.5,
+    time: seconds,
     hour: timeInfo.hour,
     dawn: 7,
     sunset: 21,
@@ -118,6 +124,8 @@ function updateParams(): void {
   next.set("theme", theme);
   next.set("time", time);
   if (shot) next.set("shot", "1");
+  if (showFish) next.set("fish", "1");
+  if (showUrchins) next.set("urchins", "1");
   history.replaceState(null, "", `${location.pathname}?${next}`);
 }
 
@@ -145,3 +153,16 @@ for (const key of ["species", "state", "theme", "time"] as const) {
 if (shot) render();
 // Страховочный кадр: ResizeObserver может не сработать в необычном окружении
 requestAnimationFrame(render);
+
+// Живая страница: рыбы, вода и лучи движутся. Снимок остаётся неподвижным
+if (!shot) {
+  let last = -Infinity;
+  const animate = (now: number) => {
+    requestAnimationFrame(animate);
+    if (now - last < 1000 / 20 - 4) return;
+    last = now;
+    seconds = now / 1000;
+    render();
+  };
+  requestAnimationFrame(animate);
+}

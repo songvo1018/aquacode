@@ -55,7 +55,7 @@ const lamps = Array.from({ length: 8 }, (_, k) => ({
 }));
 
 const file = {
-  schemaVersion: 1,
+  schemaVersion: 3,
   id: "measure",
   name: "Замер нагрузки",
   rootSeed: 123456789,
@@ -73,6 +73,8 @@ const file = {
   generation: { density: 0, species, current: 0.4 },
   lamps,
   backdrop,
+  fish: [],
+  urchins: [],
   journal,
   legacy: { sedimentLevel: 0, layers: [] },
 };

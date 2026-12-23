@@ -3,7 +3,8 @@ import { lifeSeed, populate } from "./population";
 import { clamp01, hash, smoothstep } from "./random";
 import { buildRelief, groundAt } from "./relief";
 import { RULES, type CoralAge } from "./species";
-import type { AquariumFile, AquariumState, CoralData, CoralShape, Part } from "./types";
+import { urchinParts } from "./urchins";
+import type { AquariumFile, AquariumState, CoralData, CoralShape, FishState, Part } from "./types";
 
 const BLOOM_START = 0.4;
 const DECLINE_START = 0.75;
@@ -46,6 +47,18 @@ export function createModel(file: AquariumFile): AquariumModel {
   const relief = buildRelief(file.rootSeed, file.legacy.sedimentLevel);
   const settled = populate(file);
   const { layers } = file.legacy;
+  // Рыбы не зависят от жизни, но их движение — детерминированная анимация от seed
+  const fish: FishState[] = file.fish.map((f) => ({ ...f, seed: hash(file.rootSeed, f.id, f.variant) }));
+  // Ежи стоят на дне своей плоскости и не меняются со временем
+  const urchins: CoralShape[] = file.urchins.map((u) => ({
+    id: u.id,
+    past: false,
+    x: u.x,
+    y: groundAt(relief, u.x, u.layer) + 0.008,
+    layer: u.layer,
+    colorSlot: u.colorSlot,
+    parts: urchinParts(file.rootSeed, u),
+  }));
 
   /** @param rest сколько жизней скелет уже лежит: он оседает и уходит в грунт */
   const shape = (coral: CoralData, lifeIndex: number, age: CoralAge, aspect: number, rest: number, past = false): CoralShape => {
@@ -98,6 +111,8 @@ export function createModel(file: AquariumFile): AquariumModel {
         corals,
         focusX: living[0]?.x ?? 0.5,
         backdrop: backdropAt(aspect),
+        fish,
+        urchins,
         decline: Math.max(decline, dusk),
       };
     },

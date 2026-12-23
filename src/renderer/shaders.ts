@@ -324,6 +324,82 @@ void main() {
   outLook = vec4(min(angle, 0.996), (kind + thick) / 255.0, vLook.y, vLook.z / 255.0);
 }`;
 
+/** Шаг 1в. Рыбы: тело и хвост рисуются в отдельный слой, свет берётся из общей карты. */
+export const FISH_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aFish; // центр, полуширина, полувысота
+layout(location = 1) in vec4 aLook; // направление, шкала, фаза, плоскость
+uniform vec2 uScene;
+out vec2 vLocal;
+flat out vec4 vLook;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  vec2 p = aFish.xy + corner * aFish.zw;
+  vLocal = corner;
+  vLook = aLook;
+  gl_Position = vec4(p.x * uScene.y / uScene.x * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+export const FISH_FS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 vLocal;
+flat in vec4 vLook;
+uniform sampler2D uLight;
+uniform float uTime;
+uniform float uDay;
+out vec4 outFish;
+
+void main() {
+  // Зеркалим рыбу по направлению движения: голова всегда в +x
+  vec2 p = vLocal;
+  p.x *= vLook.x;
+
+  float depth = vLook.w;
+  bool near = depth > 1.5;
+  bool mid = depth > 0.5 && !near;
+  // В средней плоскости заполняем только половину точек: получается полупрозрачная рыба
+  ivec2 sub = ivec2(gl_FragCoord.xy) % ivec2(2, 4);
+  bool midFill = ((sub.x + sub.y * 2) & 1) == 0;
+
+  // Тело — эллипс, хвост — треугольник, кончик хвоста покачивается.
+  // Дальние рыбы остаются контуром, ближние становятся плотными и непрозрачными.
+  vec2 body = (p - vec2(0.18, 0.0)) / vec2(0.62, 0.42);
+  float bodyRadius = dot(body, body);
+  bool bodyEdge = bodyRadius < 1.0 && bodyRadius > 0.35;
+  bool bodyFill = bodyRadius < 0.35 && (near || (mid && midFill));
+  bool inBody = bodyEdge || bodyFill;
+  float tipX = -0.98, baseX = -0.32;
+  float t = clamp((p.x - tipX) / (baseX - tipX), 0.0, 1.0);
+  float wiggle = sin(uTime * 6.0 + vLook.z) * 0.28;
+  float wave = mix(wiggle, 0.0, t);
+  float edge = 0.45 * t;
+  bool tailEdge = p.x > tipX && p.x < baseX &&
+                  (abs(p.y - wave - edge) < 0.10 || abs(p.y - wave + edge) < 0.10);
+  bool tailFill = p.x > tipX && p.x < baseX && abs(p.y - wave) < edge &&
+                  (near || (mid && midFill));
+  bool inTail = tailEdge || tailFill;
+  // Глаз — отдельная точка впереди, чтобы рыба читалась даже в одну ячейку
+  vec2 eye = (p - vec2(0.50, -0.08)) / vec2(0.09, 0.09);
+  bool inEye = dot(eye, eye) < 1.0;
+  if (!inBody && !inTail && !inEye) discard;
+
+  // Тот же свет, что и у остальных слоёв: день, лампы и их направление
+  ivec2 cell = ivec2(gl_FragCoord.xy) / ivec2(2, 4);
+  vec4 light = texelFetch(uLight, ivec2(cell.x, cell.y * 2 + 1), 0);
+  float lamp = light.r * ${LIGHT_RANGE};
+  vec2 toLamp = light.ba * 2.0 - 1.0;
+  float top = 0.5 - p.y * 0.5;
+  float facing = 0.72 + 0.28 * dot(vec2(0.0, -1.0), toLamp);
+  float shade = mix(0.18, 0.55, uDay) * (0.82 + 0.18 * top)
+              + lamp * 0.95 * facing * (0.65 + 0.35 * top);
+  shade *= mix(1.0, 0.72, depth / 2.0);
+  if (inEye) shade *= 0.45;
+
+  // R – яркость, G – шкала цвета / 15, B – плоскость / 2, A – признак рыбы
+  outFish = vec4(clamp(shade, 0.0, 1.0), vLook.y / 15.0, depth / 2.0, 1.0);
+}`;
+
 /**
  * Шаг 2. Ячейка: R – глиф (младший байт), G – цвет символа + старший бит глифа, B – фон,
  * A – ступень яркости и признак коралла для гистерезиса.
@@ -335,9 +411,11 @@ precision highp usampler2D;
 uniform sampler2D uBackdrop;
 uniform sampler2D uCoral;
 uniform sampler2D uCoralLook;
+uniform sampler2D uFish;
 uniform sampler2D uLight;
 uniform usampler2D uPrevious;
 uniform bool uHasPrevious;
+uniform bool uHasFish;
 uniform float uDusk;
 uniform vec2 uGrid;
 out uvec4 outCell;
@@ -371,6 +449,8 @@ void main() {
   int detailMask = 0, sand = 0, lampBody = 0, cable = 0;
   float lampLevel = 0.0;
   int coral = 0, polypMask = 0, debris = 0, groove = 0, dome = 0, ramp5 = 0, polypRamp = 0, depth = 2;
+  int fishMask = 0, fishRamp = 0, fishDepth = 2, fishSamples = 0;
+  float fishShade = 0.0;
   bool thick = false, tip = false, bulb = false, ribbon = false;
   float shade = 0.0, bleach = 0.0, polypShade = 0.0, best = -1.0, dir = 0.0;
   vec2 centre = vec2(0.0);
@@ -394,6 +474,19 @@ void main() {
     if (m == 2) { lampBody++; lampLevel = max(lampLevel, b.r); }
     if (m == 3) cable++;
     if (b.a > 0.02) { detailMask |= 1 << i; detail = max(detail, b.a); }
+
+    if (uHasFish) {
+      vec4 f = texelFetch(uFish, origin + o, 0);
+      if (f.a > 0.5) {
+        fishMask |= 1 << i;
+        fishShade += f.r;
+        if (fishSamples == 0) {
+          fishRamp = int(f.g * 15.0 + 0.5);
+          fishDepth = int(f.b * 2.0 + 0.5);
+        }
+        fishSamples++;
+      }
+    }
 
     vec4 c = texelFetch(uCoral, origin + o, 0);
     if (c.a < 0.1) continue;
@@ -486,6 +579,21 @@ void main() {
   }
   // Под символом фон однотонный: берём тот из двух цветов, которого в заливке больше
   int flat_bg = glyph >= 2 ? fg : bg;
+
+  // Рыбы рисуются поверх воды и кораллов: маска из восьми точек превращается в брайль
+  if (fishMask != 0) {
+    float fshade = fishShade / max(float(fishSamples), 1.0);
+    int fs = clamp(quantize(fshade * 16.0, prevStep, uHasPrevious), 0, 15);
+    int fck = fs / 4;
+    if (fishDepth == 0) fck = max(fck - 1, 0);
+    int own = fishRamp * 5;
+    int cf = CORAL[own + clamp(fck + 1, 1, 4)];
+    // Ближняя рыба непрозрачна: полностью закрытая ячейка становится сплошной.
+    // Средняя и дальняя — брайль, сквозь который видна вода.
+    int fishGlyph = fishDepth >= 2 && fishMask == 255 ? ${G.full} : ${G.braille} + fishMask;
+    emit(fishGlyph, cf, flat_bg, step4);
+    return;
+  }
 
   if (isCoral) {
     float n = float(coral);
