@@ -3,6 +3,7 @@ import { lifeSeed, populate } from "./population";
 import { clamp01, hash, smoothstep } from "./random";
 import { buildRelief, groundAt } from "./relief";
 import { RULES, type CoralAge } from "./species";
+import { objectParts } from "./objects";
 import { urchinParts } from "./urchins";
 import type { AquariumFile, AquariumState, CoralData, CoralShape, FishState, Part } from "./types";
 
@@ -59,6 +60,16 @@ export function createModel(file: AquariumFile): AquariumModel {
     colorSlot: u.colorSlot,
     parts: urchinParts(file.rootSeed, u),
   }));
+  // Декоративные объекты тоже стоят на дне и не зависят от жизни
+  const objects: CoralShape[] = file.objects.map((o) => ({
+    id: o.id,
+    past: false,
+    x: o.x,
+    y: groundAt(relief, o.x, o.layer) + 0.008,
+    layer: o.layer,
+    colorSlot: o.colorSlot,
+    parts: objectParts(file.rootSeed, o),
+  }));
 
   /** @param rest сколько жизней скелет уже лежит: он оседает и уходит в грунт */
   const shape = (coral: CoralData, lifeIndex: number, age: CoralAge, aspect: number, rest: number, past = false): CoralShape => {
@@ -113,6 +124,7 @@ export function createModel(file: AquariumFile): AquariumModel {
         backdrop: backdropAt(aspect),
         fish,
         urchins,
+        objects,
         decline: Math.max(decline, dusk),
       };
     },

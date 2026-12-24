@@ -25,6 +25,7 @@ import { Store } from "./store";
 
 const t = strings.editor;
 const byId = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
+byId("version").textContent = `Aquacode ${__APP_VERSION__}`;
 const canvas = byId<HTMLCanvasElement>("aquarium");
 const stage = byId("stage");
 const frameBox = byId("selection");

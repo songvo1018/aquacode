@@ -1,7 +1,7 @@
 import { MAX_FISH } from "../core/fish";
 import { createRng } from "../core/random";
 import { groundAt } from "../core/relief";
-import type { AquariumState, CoralShape, FishState, LampData, Relief } from "../core/types";
+import { FISH_SPECIES, type AquariumState, type CoralShape, type FishState, type LampData, type Relief } from "../core/types";
 import { buildAtlas, nearestCell, type CellSize } from "./atlas";
 import { placeBubbles } from "./bubbles";
 import { createDoubleTarget, createProgram, createTarget, createTexture, deleteTarget, type Program, type Target } from "./gl";
@@ -28,8 +28,8 @@ export interface FrameView {
 /** Сдвиг дальней гряды в долях высоты */
 export const parallaxAt = (time: number, rows: number) => (Math.sin(time * 0.05) * PARALLAX_CELLS) / (rows * 2);
 
-const FLOATS_PER_PART = 15;
-const FLOATS_PER_FISH = 8;
+const FLOATS_PER_PART = 16;
+const FLOATS_PER_FISH = 9;
 /** Амплитуда параллакса в ячейках */
 const PARALLAX_CELLS = 1.8;
 const LAMP_TYPES = { ambient: 0, spot: 1, point: 2 } as const;
@@ -50,6 +50,7 @@ export function daylight(hour: number, dawn: number, sunset: number): { day: num
 
 interface FishMotion {
   layer: number;
+  species: number;
   ramp: number;
   size: number;
   direction: number;
@@ -123,7 +124,7 @@ export class Renderer {
     this.partsBuffer = gl.createBuffer()!;
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.partsBuffer);
-    [[4, 0], [4, 4], [3, 8], [4, 11]].forEach(([size, offset], i) => {
+    [[4, 0], [4, 4], [3, 8], [4, 11], [1, 15]].forEach(([size, offset], i) => {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, FLOATS_PER_PART * 4, offset * 4);
       gl.vertexAttribDivisor(i, 1);
@@ -133,7 +134,7 @@ export class Renderer {
     this.fishBuffer = gl.createBuffer()!;
     gl.bindVertexArray(this.fishVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.fishBuffer);
-    [[4, 0], [4, 4]].forEach(([size, offset], i) => {
+    [[4, 0], [4, 4], [1, 8]].forEach(([size, offset], i) => {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, FLOATS_PER_FISH * 4, offset * 4);
       gl.vertexAttribDivisor(i, 1);
@@ -211,7 +212,8 @@ export class Renderer {
     this.ground = state.relief;
     // От дальнего слоя к ближнему, внутри слоя порядок сохраняется
     const back = new Set(state.backdrop);
-    const all: CoralShape[] = [...state.backdrop, ...state.urchins, ...state.corals].sort((a, b) => a.layer - b.layer);
+    const decor = new Set([...state.urchins, ...state.objects]);
+    const all: CoralShape[] = [...state.backdrop, ...state.urchins, ...state.objects, ...state.corals].sort((a, b) => a.layer - b.layer);
     this.partCount = all.reduce((n, c) => n + c.parts.length, 0);
     const data = new Float32Array(this.partCount * FLOATS_PER_PART);
     let i = 0;
@@ -219,11 +221,13 @@ export class Renderer {
       const { x, y, colorSlot, parts } = shape;
       const layer = shape.layer + (back.has(shape) ? 4 : 0);
       const ramp = rampIndex(CORAL_RAMPS, colorSlot);
+      const flag = decor.has(shape) ? 1 : 0;
       for (const p of parts) {
         data[i++] = p.x0; data[i++] = p.y0; data[i++] = p.x1; data[i++] = p.y1;
         data[i++] = p.r0; data[i++] = p.r1; data[i++] = p.z; data[i++] = p.kind;
         data[i++] = p.bleach; data[i++] = p.sway0; data[i++] = p.sway1;
         data[i++] = x * aspect; data[i++] = y; data[i++] = ramp; data[i++] = layer;
+        data[i++] = flag;
       }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.partsBuffer);
@@ -238,13 +242,16 @@ export class Renderer {
   private motionOf(f: FishState): FishMotion {
     const rng = createRng(f.seed);
     const layer = Math.max(0, Math.min(2, Math.floor(f.layer)));
+    const species = Math.max(0, FISH_SPECIES.indexOf(f.species));
     const band = layer === 0 ? [0.16, 0.34] : layer === 1 ? [0.22, 0.42] : [0.28, 0.50];
+    const pace = species === 1 ? 0.88 : species === 2 ? 1.12 : 1;
     return {
       layer,
+      species,
       ramp: rampIndex(CORAL_RAMPS, f.colorSlot),
       size: f.size,
       direction: rng.next() < 0.5 ? 1 : -1,
-      speed: rng.range(0.018, 0.028) * (0.8 + 0.2 * layer),
+      speed: rng.range(0.018, 0.028) * (0.8 + 0.2 * layer) * pace,
       lane: rng.range(band[0], band[1]),
       sway: rng.range(0.012, 0.028) * (1 + 0.15 * layer),
       vertical: rng.range(0.35, 0.65),
@@ -276,6 +283,7 @@ export class Renderer {
       data[i + 5] = f.ramp;
       data[i + 6] = f.phase;
       data[i + 7] = f.layer;
+      data[i + 8] = f.species;
       n++;
     }
     return n;

@@ -254,6 +254,7 @@ layout(location = 0) in vec4 aLine;
 layout(location = 1) in vec4 aShape; // r0, r1, z, вид
 layout(location = 2) in vec3 aLife;  // угасание, податливость концов
 layout(location = 3) in vec4 aBase;  // основание, шкала цвета, слой (+4 у фоновых)
+layout(location = 4) in float aDecor; // декор (объекты и ежи) не приглушается и рисуется поверх
 uniform bool uGhost;
 uniform vec2 uScene;
 uniform float uTime;
@@ -264,6 +265,7 @@ flat out vec4 vLine;
 flat out vec4 vShape;
 flat out vec4 vLook; // угасание, высота, шкала + 16 × слой, низ
 flat out float vGhost;
+flat out float vDecor;
 
 vec2 place(vec2 local, float sway) {
   float push = sin(uTime * 0.55 + local.y * 5.0 + aBase.x * 3.0) + 0.45 * sin(uTime * 0.91 + local.x * 9.0);
@@ -283,7 +285,8 @@ void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   vPos = mix(a - d * r, b + d * r, corner.x) + vec2(-d.y, d.x) * r * (corner.y * 2.0 - 1.0);
   vLine = vec4(a, b);
-  vGhost = uGhost && aBase.w < 3.5 ? 1.0 : 0.0;
+  vGhost = uGhost && aBase.w < 3.5 && aDecor < 0.5 ? 1.0 : 0.0;
+  vDecor = aDecor;
   vLook = vec4(aLife.x, clamp(-(aLine.y + aLine.w) * 0.5 / 0.42, 0.0, 1.0), aBase.z + 16.0 * aBase.w, aBase.y);
   gl_Position = vec4(vPos.x * uScene.y / uScene.x * 2.0 - 1.0, vPos.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
@@ -300,6 +303,7 @@ flat in vec4 vLine;
 flat in vec4 vShape;
 flat in vec4 vLook;
 flat in float vGhost;
+flat in float vDecor;
 uniform vec2 uScene;
 layout(location = 0) out vec4 outShape;
 layout(location = 1) out vec4 outLook;
@@ -321,7 +325,7 @@ void main() {
   if (angle < 0.0) angle += 1.0;
   float thick = r * uScene.y > 1.9 ? 8.0 : 0.0;
   outShape = vec4(off / r * 0.5 + 0.5, mix(0.55, 1.12, clamp(vShape.z, 0.0, 1.0)) / 1.5, 0.2 + 0.8 * vLook.x);
-  outLook = vec4(min(angle, 0.996), (kind + thick) / 255.0, vLook.y, vLook.z / 255.0);
+  outLook = vec4(min(angle, 0.996), (kind + thick + (vDecor > 0.5 ? 16.0 : 0.0)) / 255.0, vLook.y, vLook.z / 255.0);
 }`;
 
 /** Шаг 1в. Рыбы: тело и хвост рисуются в отдельный слой, свет берётся из общей карты. */
@@ -329,14 +333,17 @@ export const FISH_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec4 aFish; // центр, полуширина, полувысота
 layout(location = 1) in vec4 aLook; // направление, шкала, фаза, плоскость
+layout(location = 2) in float aSpecies;
 uniform vec2 uScene;
 out vec2 vLocal;
 flat out vec4 vLook;
+flat out float vSpecies;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   vec2 p = aFish.xy + corner * aFish.zw;
   vLocal = corner;
   vLook = aLook;
+  vSpecies = aSpecies;
   gl_Position = vec4(p.x * uScene.y / uScene.x * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
@@ -345,6 +352,7 @@ precision highp float;
 precision highp int;
 in vec2 vLocal;
 flat in vec4 vLook;
+flat in float vSpecies;
 uniform sampler2D uLight;
 uniform float uTime;
 uniform float uDay;
@@ -362,25 +370,35 @@ void main() {
   ivec2 sub = ivec2(gl_FragCoord.xy) % ivec2(2, 4);
   bool midFill = ((sub.x + sub.y * 2) & 1) == 0;
 
+  // Три вида: вытянутая мелкая рыба, высокая рыба-ангел и округлый хирург.
+  bool angelfish = vSpecies > 0.5 && vSpecies < 1.5;
+  bool tang = vSpecies > 1.5;
+  vec2 center = angelfish ? vec2(0.08, 0.0) : tang ? vec2(0.10, 0.0) : vec2(0.18, 0.0);
+  vec2 radii = angelfish ? vec2(0.40, 0.70) : tang ? vec2(0.56, 0.52) : vec2(0.62, 0.42);
+  float tipX = angelfish ? -0.98 : tang ? -0.88 : -0.98;
+  float baseX = angelfish ? -0.26 : tang ? -0.44 : -0.32;
+  float tailH = angelfish ? 0.44 : tang ? 0.32 : 0.45;
+
   // Тело — эллипс, хвост — треугольник, кончик хвоста покачивается.
   // Дальние рыбы остаются контуром, ближние становятся плотными и непрозрачными.
-  vec2 body = (p - vec2(0.18, 0.0)) / vec2(0.62, 0.42);
+  vec2 body = (p - center) / radii;
   float bodyRadius = dot(body, body);
   bool bodyEdge = bodyRadius < 1.0 && bodyRadius > 0.35;
   bool bodyFill = bodyRadius < 0.35 && (near || (mid && midFill));
   bool inBody = bodyEdge || bodyFill;
-  float tipX = -0.98, baseX = -0.32;
   float t = clamp((p.x - tipX) / (baseX - tipX), 0.0, 1.0);
   float wiggle = sin(uTime * 6.0 + vLook.z) * 0.28;
   float wave = mix(wiggle, 0.0, t);
-  float edge = 0.45 * t;
+  float edge = tailH * t;
   bool tailEdge = p.x > tipX && p.x < baseX &&
                   (abs(p.y - wave - edge) < 0.10 || abs(p.y - wave + edge) < 0.10);
   bool tailFill = p.x > tipX && p.x < baseX && abs(p.y - wave) < edge &&
                   (near || (mid && midFill));
   bool inTail = tailEdge || tailFill;
   // Глаз — отдельная точка впереди, чтобы рыба читалась даже в одну ячейку
-  vec2 eye = (p - vec2(0.50, -0.08)) / vec2(0.09, 0.09);
+  vec2 eyeCenter = center + vec2(radii.x * 0.55, -radii.y * 0.28);
+  float eyeR = angelfish ? 0.085 : 0.09;
+  vec2 eye = (p - eyeCenter) / vec2(eyeR, eyeR);
   bool inEye = dot(eye, eye) < 1.0;
   if (!inBody && !inTail && !inEye) discard;
 
@@ -451,7 +469,7 @@ void main() {
   int coral = 0, polypMask = 0, debris = 0, groove = 0, dome = 0, ramp5 = 0, polypRamp = 0, depth = 2;
   int fishMask = 0, fishRamp = 0, fishDepth = 2, fishSamples = 0;
   float fishShade = 0.0;
-  bool thick = false, tip = false, bulb = false, ribbon = false;
+  bool thick = false, tip = false, bulb = false, ribbon = false, hasDecor = false;
   float shade = 0.0, bleach = 0.0, polypShade = 0.0, best = -1.0, dir = 0.0;
   vec2 centre = vec2(0.0);
 
@@ -492,11 +510,12 @@ void main() {
     if (c.a < 0.1) continue;
     vec4 e = texelFetch(uCoralLook, origin + o, 0);
     int look = int(e.a * 255.0 + 0.5);
-    // Ближняя гряда закрывает кораллы, стоящие за ней
-    if (terrain > ((look >> 4) & 3)) continue;
     int kind = int(e.g * 255.0 + 0.5);
-    bool wide = kind >= 8;
+    bool decor = (kind & 16) != 0;
+    bool wide = (kind & 8) != 0;
     kind &= 7;
+    // Ближняя гряда закрывает кораллы, стоящие за ней, но не декор
+    if (!decor && terrain > ((look >> 4) & 3)) continue;
     float dead = (c.a - 0.2) / 0.8;
     vec2 n = c.xy * 2.0 - 1.0;
     float bulge = sqrt(max(0.0, 1.0 - dot(n, n)));
@@ -523,8 +542,10 @@ void main() {
     if (kind == 3) debris++;
     if (kind == 4) groove++;
     if (kind == 7) dome++;
+    if (decor) hasDecor = true;
     // Извилина важнее поверхности, на которой лежит: её направление и рисуем
     float weight = kind == 4 ? 2.0 + v : v;
+    if (decor) weight += 16.0;
     if (weight > best) { best = weight; dir = e.r; ramp5 = look & 15; depth = look >> 4; }
   }
   level /= 8.0; warm /= 8.0;
@@ -536,11 +557,11 @@ void main() {
   bool prevCoral = prevState >= 128;
   int prevStep = prevState & 127;
 
-  bool isCoral = coral >= 2 || (coral == 1 && uHasPrevious && prevCoral);
+  bool isCoral = hasDecor || coral >= 2 || (coral == 1 && uHasPrevious && prevCoral);
   float fog = FOG[clamp(depth, 0, 7)];
   bool misty = chance(cell + 17) < fog;
-  // Дальние кораллы реже
-  if (chance(cell + 5) < fog * 0.4 && !(thick && coral >= 5)) { isCoral = false; polypMask = 0; }
+  // Дальние кораллы реже; декор не теряется
+  if (!hasDecor && chance(cell + 5) < fog * 0.4 && !(thick && coral >= 5)) { isCoral = false; polypMask = 0; }
 
   // Фон: вода или грунт. Между соседними цветами – заливка ░▒▓
   bool isSand = sand >= 4;

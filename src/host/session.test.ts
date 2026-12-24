@@ -97,7 +97,7 @@ it("файл более новой версии не трогает даже п�
   await start(disk);
   await vi.advanceTimersByTimeAsync(1000);
   const id = disk.id!;
-  const newer = disk.files.get(id)!.replace('"schemaVersion": 3', '"schemaVersion": 9');
+  const newer = disk.files.get(id)!.replace('"schemaVersion": 5', '"schemaVersion": 9');
   disk.files.set(id, newer);
   const session = await start(disk);
   expect(session.problem?.reason).toBe("newer");

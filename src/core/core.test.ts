@@ -240,45 +240,99 @@ describe("файл", () => {
 
   it("новая версия и повреждения не открываются", () => {
     const text = serialize(make());
-    expect(parseFile(text.replace('"schemaVersion": 3', '"schemaVersion": 4'))).toEqual({ ok: false, reason: "newer" });
+    expect(parseFile(text.replace('"schemaVersion": 5', '"schemaVersion": 6'))).toEqual({ ok: false, reason: "newer" });
     for (const bad of ["", "[]", text.slice(0, -20), text.replace('"rebirth": true', '"rebirth": 1'), "\0".repeat(50)])
       expect(parseFile(bad)).toEqual({ ok: false, reason: "corrupt" });
   });
 
   it("старая версия мигрирует", () => {
-    const old = serialize(make()).replace('"schemaVersion": 3', '"schemaVersion": 0').replace('"name"', '"title"');
+    const old = serialize(make()).replace('"schemaVersion": 5', '"schemaVersion": 0').replace('"name"', '"title"');
     const result = parseFile(old, {
       0: ({ title, ...rest }) => ({ ...rest, name: title }),
       1: (o) => ({ ...o, fish: [] }),
       2: (o) => ({ ...o, urchins: [] }),
+      3: (o) => o,
+      4: (o) => ({ ...o, objects: [] }),
     });
-    expect(result).toMatchObject({ ok: true, migratedFrom: 0, file: { name: "Тест", schemaVersion: 3, fish: [], urchins: [] } });
+    expect(result).toMatchObject({ ok: true, migratedFrom: 0, file: { name: "Тест", schemaVersion: 5, fish: [], urchins: [], objects: [] } });
   });
 
-  it("файл версии 1 получает рыб и ежей", () => {
-    const { fish, urchins, ...v1 } = { ...make(), schemaVersion: 1 };
+  it("файл версии 1 получает рыб, ежей и объекты", () => {
+    const { fish, urchins, objects, ...v1 } = { ...make(), schemaVersion: 1 };
     const result = parseFile(JSON.stringify(v1));
     expect(result).toMatchObject({ ok: true, migratedFrom: 1 });
     if (!result.ok) return;
     expect(result.file.fish).toHaveLength(6);
     expect(result.file.urchins).toHaveLength(4);
+    expect(result.file.objects).toHaveLength(3);
     expect(new Set(result.file.fish.map((f) => f.layer))).toEqual(new Set([0, 1, 2]));
+    expect(new Set(result.file.fish.map((f) => f.species))).toEqual(new Set(["minnow", "angelfish", "tang"]));
   });
 
-  it("файл версии 2 получает ежей", () => {
-    const { urchins, ...v2 } = { ...make(), schemaVersion: 2 };
+  it("файл версии 2 получает ежей, виды рыб и объекты", () => {
+    const { urchins, objects, ...rest } = make();
+    const v2 = { ...rest, schemaVersion: 2, fish: rest.fish.map(({ species, ...f }) => f) };
     const result = parseFile(JSON.stringify(v2));
     expect(result).toMatchObject({ ok: true, migratedFrom: 2 });
     if (!result.ok) return;
     expect(result.file.fish).toHaveLength(6);
     expect(result.file.urchins).toHaveLength(4);
+    expect(result.file.objects).toHaveLength(3);
+    expect(result.file.fish.every((f) => f.species !== undefined)).toBe(true);
   });
 
-  it("рыбы и ежи переживают смену жизни", () => {
+  it("файл версии 3 получает виды рыб и объекты", () => {
+    const base = make();
+    const { objects, ...rest } = base;
+    const v3 = { ...rest, schemaVersion: 3, fish: base.fish.map(({ species, ...f }) => f) };
+    const result = parseFile(JSON.stringify(v3));
+    expect(result).toMatchObject({ ok: true, migratedFrom: 3 });
+    if (!result.ok) return;
+    expect(result.file.fish.map((f) => f.id)).toEqual(base.fish.map((f) => f.id));
+    expect(result.file.urchins).toHaveLength(4);
+    expect(result.file.objects).toHaveLength(3);
+    expect(new Set(result.file.fish.map((f) => f.species))).toEqual(new Set(["minnow", "angelfish", "tang"]));
+  });
+
+  it("файл версии 4 получает объекты", () => {
+    const base = make();
+    const { objects, ...rest } = base;
+    const v4 = { ...rest, schemaVersion: 4 };
+    const result = parseFile(JSON.stringify(v4));
+    expect(result).toMatchObject({ ok: true, migratedFrom: 4 });
+    if (!result.ok) return;
+    expect(result.file.objects).toHaveLength(3);
+    expect(new Set(result.file.objects.map((o) => o.type))).toEqual(new Set(["castle", "shell", "bell"]));
+  });
+
+  it("в каждой плоскости рыбы двух разных видов", () => {
+    const file = make();
+    for (const layer of [0, 1, 2]) {
+      const species = file.fish.filter((f) => f.layer === layer).map((f) => f.species);
+      expect(species).toHaveLength(2);
+      expect(new Set(species).size).toBe(2);
+    }
+  });
+
+  it("объекты занимают все три плоскости", () => {
+    const file = make();
+    expect(new Set(file.objects.map((o) => o.layer))).toEqual(new Set([0, 1, 2]));
+    expect(new Set(file.objects.map((o) => o.type))).toEqual(new Set(["castle", "shell", "bell"]));
+  });
+
+  it("объекты попадают в состояние с геометрией", () => {
+    const file = make();
+    const state = at(file, 0.5);
+    expect(state.objects.map((o) => o.id)).toEqual(file.objects.map((o) => o.id));
+    for (const object of state.objects) expect(object.parts.length).toBeGreaterThan(3);
+  });
+
+  it("рыбы, ежи и объекты переживают смену жизни", () => {
     const file = make();
     const next = advance(file, T0 + LIFE);
     expect(next.fish).toEqual(file.fish);
     expect(next.urchins).toEqual(file.urchins);
+    expect(next.objects).toEqual(file.objects);
     expect(JSON.stringify(next.legacy)).not.toContain('"f1"');
   });
 });

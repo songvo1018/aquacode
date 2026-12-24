@@ -5,7 +5,7 @@ import type { FrameView, Renderer } from "./renderer";
 
 /** Меняется, когда модель нужно построить заново. Ход часов и лампы на неё не влияют. */
 export const modelKey = (file: AquariumFile) =>
-  JSON.stringify([file.id, file.rootSeed, file.generation, file.lifeIndex, file.clock.finishedAt, file.journal, file.legacy.sedimentLevel, file.legacy.layers.length, file.backdrop, file.fish, file.urchins]);
+  JSON.stringify([file.id, file.rootSeed, file.generation, file.lifeIndex, file.clock.finishedAt, file.journal, file.legacy.sedimentLevel, file.legacy.layers.length, file.backdrop, file.fish, file.urchins, file.objects]);
 
 /** Меньшее изменение возраста на экране не видно, геометрию ради него не перестраиваем */
 const STEP = 1 / 2000;

@@ -50,3 +50,4 @@ details .row { margin-top: 8px; }
 summary { padding: 7px 0; cursor: pointer; overflow-wrap: anywhere; }
 summary small { display: block; color: #8fb8b5; }
 .problem { color: #ffab7d; }
+#version { position: fixed; right: 12px; bottom: 7px; z-index: 10; color: #729b99; font-size: 11px; pointer-events: none; }

@@ -1,11 +1,12 @@
 import { DAY, MAX_LIFESPAN, MIN_LIFESPAN } from "./clock";
-import { defaultFish, FISH_LAYERS, MAX_FISH } from "./fish";
+import { defaultFish, fishSpeciesAt, FISH_LAYERS, MAX_FISH } from "./fish";
 import { MAX_LAYERS } from "./legacy";
+import { defaultObjects, MAX_OBJECTS, OBJECT_LAYERS } from "./objects";
 import { MAX_SEDIMENT } from "./relief";
 import { defaultUrchins, MAX_URCHINS, URCHIN_LAYERS } from "./urchins";
-import { SPECIES, type AquariumFile, type FishData, type LampData, type Species, type UrchinData } from "./types";
+import { FISH_SPECIES, OBJECT_TYPES, SPECIES, type AquariumFile, type FishData, type LampData, type ObjectData, type Species, type UrchinData } from "./types";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 5;
 export const MAX_LAMPS = 8;
 export const MAX_BACKDROP = 30;
 
@@ -16,6 +17,18 @@ const MIGRATIONS: Record<number, (old: Json) => Json> = {
   1: (old) => ({ ...old, fish: defaultFish(Number(old.rootSeed) >>> 0) }),
   // v2 → v3: морские ежи на дне
   2: (old) => ({ ...old, urchins: defaultUrchins(Number(old.rootSeed) >>> 0) }),
+  // v3 → v4: у старых рыб появляется вид; сохраняем самих рыб и их параметры
+  3: (old) => ({
+    ...old,
+    fish: Array.isArray(old.fish)
+      ? old.fish.map((f, i) => {
+          const fish = typeof f === "object" && f !== null ? (f as Json) : {};
+          return { ...fish, species: fishSpeciesAt(i) };
+        })
+      : old.fish,
+  }),
+  // v4 → v5: декоративные объекты на дне
+  4: (old) => ({ ...old, objects: defaultObjects(Number(old.rootSeed) >>> 0) }),
 };
 
 export type ParseResult =
@@ -25,7 +38,7 @@ export type ParseResult =
 
 export function createFile(options: {
   id: string; name: string; rootSeed: number; now: number; lamps?: LampData[]; fish?: FishData[];
-  urchins?: UrchinData[];
+  urchins?: UrchinData[]; objects?: ObjectData[];
   density?: number; species?: Species[]; current?: number; theme?: string; lifespanMs?: number;
 }): AquariumFile {
   const rootSeed = options.rootSeed >>> 0;
@@ -50,6 +63,7 @@ export function createFile(options: {
     backdrop: [],
     fish: options.fish ?? defaultFish(rootSeed),
     urchins: options.urchins ?? defaultUrchins(rootSeed),
+    objects: options.objects ?? defaultObjects(rootSeed),
     journal: [],
     legacy: { sedimentLevel: 0, layers: [] },
   };
@@ -92,6 +106,7 @@ const fishOf = (v: unknown): FishData => {
   const o = object(v);
   return {
     id: text(o.id),
+    species: oneOf(o.species, FISH_SPECIES),
     layer: integer(o.layer, 0, FISH_LAYERS - 1),
     colorSlot: integer(o.colorSlot, 0, 31),
     variant: integer(o.variant, 0, 0xffffffff),
@@ -104,6 +119,18 @@ const urchinOf = (v: unknown): UrchinData => {
     id: text(o.id),
     x: number(o.x, 0, 1),
     layer: integer(o.layer, 0, URCHIN_LAYERS - 1),
+    colorSlot: integer(o.colorSlot, 0, 31),
+    variant: integer(o.variant, 0, 0xffffffff),
+    size: number(o.size, 0.05, 4),
+  };
+};
+const objectOf = (v: unknown): ObjectData => {
+  const o = object(v);
+  return {
+    id: text(o.id),
+    type: oneOf(o.type, OBJECT_TYPES),
+    x: number(o.x, 0, 1),
+    layer: integer(o.layer, 0, OBJECT_LAYERS - 1),
     colorSlot: integer(o.colorSlot, 0, 31),
     variant: integer(o.variant, 0, 0xffffffff),
     size: number(o.size, 0.05, 4),
@@ -166,6 +193,7 @@ function read(o: Json): AquariumFile {
     backdrop: list(o.backdrop, backdrop, MAX_BACKDROP),
     fish: list(o.fish, fishOf, MAX_FISH),
     urchins: list(o.urchins, urchinOf, MAX_URCHINS),
+    objects: list(o.objects, objectOf, MAX_OBJECTS),
     journal: list(o.journal, entry),
     legacy: {
       sedimentLevel: number(legacy.sedimentLevel, 0, MAX_SEDIMENT),

@@ -56,9 +56,13 @@ export interface BackdropCoral extends CoralBase {
   age: number;
 }
 
+export const FISH_SPECIES = ["minnow", "angelfish", "tang"] as const;
+export type FishSpecies = (typeof FISH_SPECIES)[number];
+
 /** Рыба хранится в файле, а её положение и покачивание вычисляются из времени. */
 export interface FishData {
   id: string;
+  species: FishSpecies;
   /** 0 – дальняя плоскость, 1 – средняя, 2 – ближняя */
   layer: number;
   colorSlot: number;
@@ -77,6 +81,21 @@ export interface UrchinData {
   /** 0–1 по ширине аквариума */
   x: number;
   /** 0 – дальняя плоскость, 1 – средняя, 2 – ближняя */
+  layer: number;
+  colorSlot: number;
+  variant: number;
+  size: number;
+}
+
+export const OBJECT_TYPES = ["castle", "shell", "bell"] as const;
+export type ObjectType = (typeof OBJECT_TYPES)[number];
+
+/** Декоративный объект на дне: замок, раковина или колокол. */
+export interface ObjectData {
+  id: string;
+  type: ObjectType;
+  /** 0–1 по ширине аквариума */
+  x: number;
   layer: number;
   colorSlot: number;
   variant: number;
@@ -138,6 +157,8 @@ export interface AquariumFile {
   fish: FishData[];
   /** Морские ежи на дне, тоже поверх смены жизней. */
   urchins: UrchinData[];
+  /** Декоративные объекты на дне. */
+  objects: ObjectData[];
   journal: JournalEntry[];
   /** Слои от старых к новым */
   legacy: { sedimentLevel: number; layers: LegacyLayer[] };
@@ -172,6 +193,8 @@ export interface AquariumState {
   fish: FishState[];
   /** Морские ежи на дне */
   urchins: CoralShape[];
+  /** Замки, раковины и колокола на дне */
+  objects: CoralShape[];
   /** Главный коралл: у его основания тень и пузыри, 0–1 по ширине */
   focusX: number;
   /** Угасание воды: 0 – расцвет, 1 – конец жизни */

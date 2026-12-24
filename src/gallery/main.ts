@@ -35,6 +35,7 @@ const shot = params.has("shot");
 /** На живой странице рыбы включены по умолчанию; ?fish=0 их убирает, а в снимке они только по ?fish=1 */
 const showFish = params.get("fish") === "1" || (params.get("fish") !== "0" && !shot);
 const showUrchins = params.get("urchins") === "1" || (params.get("urchins") !== "0" && !shot);
+const showObjects = params.get("objects") === "1" || (params.get("objects") !== "0" && !shot);
 
 function pick<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
   const value = params.get(name);
@@ -73,7 +74,7 @@ const makeFile = (): AquariumFile => ({
   ...createFile({
     id: `gallery-${species}`, name: "", rootSeed: 123456789, now: Date.UTC(2026, 11, 23),
     density: 0, species: [species], current: 0.4, theme, lamps: [lamp],
-    fish: showFish ? undefined : [], urchins: showUrchins ? undefined : [],
+    fish: showFish ? undefined : [], urchins: showUrchins ? undefined : [], objects: showObjects ? undefined : [],
   }),
   journal: [{
     id: 1, p: 0, type: "plant",
@@ -126,6 +127,7 @@ function updateParams(): void {
   if (shot) next.set("shot", "1");
   if (showFish) next.set("fish", "1");
   if (showUrchins) next.set("urchins", "1");
+  if (showObjects) next.set("objects", "1");
   history.replaceState(null, "", `${location.pathname}?${next}`);
 }
 
