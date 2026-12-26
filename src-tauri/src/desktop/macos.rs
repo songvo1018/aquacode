@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use tauri::window::Monitor;
 use tauri::WebviewWindow;
 use tauri_plugin_desktop_underlay::DesktopUnderlayExt;
 
@@ -21,10 +22,62 @@ extern "C" {
     fn objc_msgSend();
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGDisplayIsAsleep(display: u32) -> u32;
+    fn CGGetActiveDisplayList(max_displays: u32, active_displays: *mut u32, display_count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
+}
+
+/// Логические координаты и размер монитора в точках AppKit.
+fn target_frame(monitor: &Monitor) -> (CGPoint, CGSize) {
+    let scale = monitor.scale_factor();
+    let position = monitor.position().to_logical::<f64>(scale);
+    let size = monitor.size().to_logical::<f64>(scale);
+    (CGPoint { x: position.x, y: position.y }, CGSize { width: size.width, height: size.height })
+}
+
+/// Спит ли дисплей выбранного монитора. Если сопоставить его не удалось, смотрим основной.
+fn display_asleep(target: Option<&Monitor>) -> bool {
+    let Some(monitor) = target else { return unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 } };
+    // Угол дисплея в глобальных координатах надёжно различает мониторы; размер может
+    // отличаться из-за масштаба, поэтому сопоставляем только начало координат.
+    let (origin, _) = target_frame(monitor);
+    let mut displays = [0u32; 16];
+    let mut count = 0u32;
+    let status = unsafe { CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) };
+    if status == 0 {
+        for &display in &displays[..(count as usize).min(displays.len())] {
+            let bounds = unsafe { CGDisplayBounds(display) };
+            let same = (bounds.origin.x - origin.x).abs() < 1.0 && (bounds.origin.y - origin.y).abs() < 1.0;
+            if same {
+                return unsafe { CGDisplayIsAsleep(display) != 0 };
+            }
+        }
+    }
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 }
 
 /// `occlusionState` окна: false, если окно закрыто другими окнами или ушло с экрана.
@@ -47,9 +100,9 @@ pub fn init() {
     });
 }
 
-pub fn attach(window: &WebviewWindow) -> Result<(), Box<dyn Error>> {
+pub fn attach(window: &WebviewWindow, target: Option<&Monitor>) -> Result<(), Box<dyn Error>> {
     window.set_desktop_underlay(true)?;
-    keep(window);
+    keep(window, target);
     Ok(())
 }
 
@@ -57,24 +110,32 @@ pub fn show(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-pub fn keep(window: &WebviewWindow) -> bool {
-    if let Ok(Some(monitor)) = window.primary_monitor() {
+/// Ставит окно на выбранный монитор. Смена монитора и разрешения применяется на следующем круге.
+pub fn keep(window: &WebviewWindow, target: Option<&Monitor>) -> bool {
+    let monitor = target.cloned().or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
         if window.outer_size().ok() != Some(*monitor.size()) || window.outer_position().ok() != Some(*monitor.position()) {
-            let _ = window.set_position(*monitor.position());
-            let _ = window.set_size(*monitor.size());
+            // Tao отдаёт координаты монитора в пикселях с масштабом самого монитора, а окно
+            // пересчитывает переданную позицию по масштабу текущего экрана. На Mac с разным
+            // DPI это уводит окно на чужой монитор, поэтому передаём логические точки.
+            let scale = monitor.scale_factor();
+            let _ = window.set_position(monitor.position().to_logical::<f64>(scale));
+            let _ = window.set_size(monitor.size().to_logical::<f64>(scale));
         }
     }
     true
 }
 
-pub fn visible(window: &WebviewWindow) -> bool {
+/// Окно видно, если не спит дисплей выбранного монитора и окно не перекрыто.
+pub fn visible(window: &WebviewWindow, target: Option<&Monitor>) -> bool {
     let (tx, rx) = mpsc::channel();
     let handle = window.clone();
+    let target = target.cloned();
     // AppKit можно спрашивать только на главном потоке
     if window
         .run_on_main_thread(move || {
             let state = handle.ns_window().ok().map(|ptr| unsafe {
-                CGDisplayIsAsleep(CGMainDisplayID()) == 0 && occlusion_visible(ptr)
+                !display_asleep(target.as_ref()) && occlusion_visible(ptr)
             });
             let _ = tx.send(state.unwrap_or(true));
         })

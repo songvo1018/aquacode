@@ -8,6 +8,29 @@ export const strings = {
   sun: "Сутки",
   dawn: "Рассвет",
   sunset: "Закат",
+  screen: {
+    title: "Экран",
+    monitor: "Монитор",
+    auto: "Основной монитор (авто)",
+    autoSize: (w: number, h: number) => `Основной монитор (авто) — ${w}×${h}`,
+    /** «\\\\.\\DISPLAY1» → «Экран 1»; прочие имена (macOS, запасные) – как есть */
+    name: (key: string) => {
+      const found = /^\\\\\.\\DISPLAY(\d+)(#\d+)?$/.exec(key);
+      return found ? `Экран ${found[1]}${found[2] ?? ""}` : key;
+    },
+    option: (name: string, w: number, h: number, zoom: number, primary: boolean) =>
+      `${name} — ${w}×${h}${zoom === 100 ? "" : `, ${zoom}%`}${primary ? " (основной)" : ""}`,
+    missing: (key: string) => `Не подключён: ${key}`,
+    missingNote: "Выбранный монитор не подключён — аквариум на основном.",
+    listError: "Список экранов сейчас недоступен. Откройте вкладку «Вид» ещё раз.",
+    selectError: "Не удалось выбрать экран. Попробуйте ещё раз.",
+    largeTitle: "Большие экраны",
+    cellScale: "Символы",
+    scales: { auto: "Авто", normal: "Обычные", large: "Крупнее ×1,5", xlarge: "Очень крупные ×2" } as Record<string, string>,
+    scaleHint: "Авто: на экранах шире 1920 пикселей символы крупнее.",
+    cellNote: (w: number, h: number, sw: number, sh: number) => `Символ ${w}×${h} · экран ${sw}×${sh}`,
+    loadHint: "Крупнее символы — меньше ячеек и ниже нагрузка на видеокарту.",
+  },
   lampType: "Тип",
   lampTypes: { spot: "Прожектор", point: "Точечная", ambient: "Рассеянная" },
   lampColor: "Цвет",

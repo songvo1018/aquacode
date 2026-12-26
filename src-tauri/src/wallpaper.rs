@@ -2,13 +2,13 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::webview::{Color, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use crate::{desktop, storage, strings};
+use crate::{desktop, monitor, storage, strings};
 
 /// Возобновление по требованиям – не дольше 0,5 с
 const POLL: Duration = Duration::from_millis(250);
@@ -23,6 +23,22 @@ const FLUSH: Duration = Duration::from_millis(400);
 #[cfg(windows)]
 pub const BROWSER_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion";
+
+/// Аргументы WebView2 для всех окон программы. `AQUACODE_DEBUG_PORT` добавляет порт отладки
+/// Chromium (только для проверок и разработки; без переменной поведение прежнее).
+#[cfg(windows)]
+pub fn browser_args() -> String {
+    let mut args = BROWSER_ARGS.to_owned();
+    if let Ok(port) = std::env::var("AQUACODE_DEBUG_PORT") {
+        let port = port.trim();
+        if !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()) {
+            args.push_str(" --remote-debugging-port=");
+            args.push_str(port);
+            args.push_str(" --remote-allow-origins=*");
+        }
+    }
+    args
+}
 
 /// Режимы качества из раздела 11 требований.
 pub const QUALITY_QUIET: u8 = 0;
@@ -73,17 +89,19 @@ pub struct Control {
     pub paused: AtomicBool,
     /// Выбранный пользователем режим качества
     pub quality: AtomicU8,
+    /// Выбранный пользователем монитор: пусто – основной, иначе ключ из `monitor.rs`.
+    pub monitor: Mutex<String>,
 }
 
 impl Control {
-    pub fn new(quality: u8) -> Self {
-        Self { paused: AtomicBool::new(false), quality: AtomicU8::new(quality) }
+    pub fn new(quality: u8, monitor: String) -> Self {
+        Self { paused: AtomicBool::new(false), quality: AtomicU8::new(quality), monitor: Mutex::new(monitor) }
     }
 }
 
 impl Default for Control {
     fn default() -> Self {
-        Self::new(QUALITY_NORMAL)
+        Self::new(QUALITY_NORMAL, String::new())
     }
 }
 
@@ -107,7 +125,8 @@ pub fn start(app: AppHandle) {
     desktop::init();
     std::thread::spawn(move || {
         for number in 0u32.. {
-            match create(&app, number) {
+            let (_, target) = monitor::resolve_target(&app, &monitor::selected(&app));
+            match create(&app, number, target.as_ref()) {
                 Ok((window, loaded)) => {
                     supervise(&app, &window, &loaded);
                     let _ = window.destroy();
@@ -132,7 +151,11 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-fn create(app: &AppHandle, number: u32) -> Result<(WebviewWindow, Arc<AtomicBool>), Box<dyn std::error::Error>> {
+fn create(
+    app: &AppHandle,
+    number: u32,
+    target: Option<&tauri::window::Monitor>,
+) -> Result<(WebviewWindow, Arc<AtomicBool>), Box<dyn std::error::Error>> {
     let loaded = Arc::new(AtomicBool::new(false));
     let on_load = loaded.clone();
     let mut builder = WebviewWindowBuilder::new(app, format!("wallpaper-{number}"), WebviewUrl::App("wallpaper.html".into()))
@@ -154,9 +177,9 @@ fn create(app: &AppHandle, number: u32) -> Result<(WebviewWindow, Arc<AtomicBool
         builder = builder.data_directory(dir);
     }
     #[cfg(windows)]
-    let builder = builder.additional_browser_args(BROWSER_ARGS);
+    let builder = builder.additional_browser_args(&browser_args());
     let window = builder.build()?;
-    if let Err(error) = desktop::attach(&window) {
+    if let Err(error) = desktop::attach(&window, target) {
         let _ = window.destroy();
         return Err(error);
     }
@@ -167,13 +190,24 @@ fn create(app: &AppHandle, number: u32) -> Result<(WebviewWindow, Arc<AtomicBool
 fn supervise(app: &AppHandle, window: &WebviewWindow, loaded: &AtomicBool) {
     let mut running = None;
     let mut quality = None;
-    while desktop::keep(window) {
+    let mut monitors: Option<monitor::MonitorState> = None;
+    loop {
+        // Монитор проверяем каждый круг: смена выбора, разрешения и подключение обрабатываются
+        // без перезапуска программы. Окно переезжает при следующей же проверке.
+        let (state, target) = monitor::resolve_target(app, &monitor::selected(app));
+        if monitors.as_ref() != Some(&state) {
+            let _ = app.emit(monitor::MONITORS_EVENT, state.clone());
+            monitors = Some(state);
+        }
+        if !desktop::keep(window, target.as_ref()) {
+            break;
+        }
         if loaded.swap(false, Ordering::Acquire) {
             desktop::show(window);
             running = None;
             quality = None;
         }
-        let run = !app.state::<Control>().paused.load(Ordering::Relaxed) && desktop::visible(window);
+        let run = !app.state::<Control>().paused.load(Ordering::Relaxed) && desktop::visible(window, target.as_ref());
         if running != Some(run) {
             running = Some(run);
             let _ = window.eval(format!("window.aquariumRunning={run};window.dispatchEvent(new Event('aquarium-running'))"));

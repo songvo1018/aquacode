@@ -29,7 +29,7 @@ pub fn open(app: &AppHandle) {
             builder = builder.data_directory(dir);
         }
         #[cfg(windows)]
-        let builder = builder.additional_browser_args(crate::wallpaper::BROWSER_ARGS);
+        let builder = builder.additional_browser_args(&crate::wallpaper::browser_args());
         if let Err(error) = builder.build() {
             eprintln!("editor: {error}");
         }

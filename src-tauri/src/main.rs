@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod editor;
+mod monitor;
 mod storage;
 mod strings;
 mod tray;
@@ -31,10 +32,15 @@ fn main() {
             storage::export_aquarium,
             editor::open_editor,
             wallpaper::get_quality,
+            monitor::list_monitors,
+            monitor::set_monitor,
         ])
         .setup(|app| {
             app.manage(storage::Storage::new(storage::data_dir(app.handle())?.join("aquariums"))?);
-            app.manage(wallpaper::Control::new(wallpaper::load_quality(app.handle())));
+            app.manage(wallpaper::Control::new(
+                wallpaper::load_quality(app.handle()),
+                monitor::load_selection(app.handle()),
+            ));
             tray::create(app)?;
             wallpaper::start(app.handle().clone());
             Ok(())

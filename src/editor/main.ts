@@ -4,11 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { progressAt } from "../core/clock";
 import { createModel, type AquariumModel } from "../core/state";
 import type { AquariumFile, CoralShape } from "../core/types";
+import { cellWidthFor, loadDisplay, saveDisplay, watchDisplay, type CellScale } from "../demo/display";
 import { qualityOf } from "../demo/quality";
 import { loadSettings, saveSettings } from "../demo/settings";
 import { clockText, stageName, strings } from "../demo/strings.ru";
 import { openLink, type Snapshot } from "../host/link";
+import { currentMonitor, type MonitorState } from "../host/monitors";
 import { FINISH_MS } from "../host/session";
+import { nearestCell } from "../renderer/atlas";
 import { DEPTH, themeById, THEMES } from "../renderer/palette";
 import { observePixels } from "../renderer/pixels";
 import { parallaxAt, Renderer } from "../renderer/renderer";
@@ -105,6 +108,104 @@ const life = lifePanel(store.send);
 const library = libraryPanel(app, () => openCreate());
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const theme = select("theme", strings.theme, THEMES.map((x) => [x.id, strings.themes[x.id] ?? x.id]), (id) => store.apply(() => ({ theme: id })));
+// --- Экран: монитор для аквариума и крупные символы
+const AUTO = "auto";
+const SCALES: readonly CellScale[] = ["auto", "normal", "large", "xlarge"];
+const monitorPicker = select("monitor", strings.screen.monitor, [[AUTO, strings.screen.auto]], (value) => { void chooseMonitor(value); });
+const monitorNote = el("p", { textContent: strings.screen.missingNote, hidden: true });
+const monitorErrorNote = el("p", { textContent: strings.screen.listError, hidden: true });
+let monitorState: MonitorState | null = null;
+let monitorError = false;
+/** Номер последнего применённого состояния: устаревший ответ list_monitors не должен затирать новый выбор */
+let monitorRevision = 0;
+let chooseTicket = 0;
+
+let display = loadDisplay();
+const cellScale = select("cell-scale", strings.screen.cellScale, SCALES.map((value) => [value, strings.screen.scales[value]] as const), (value) => {
+  display = { ...display, cellScale: value as CellScale };
+  saveDisplay(display);
+  updateCellNote();
+});
+cellScale.set(display.cellScale);
+const cellNote = el("p");
+const cellHint = el("p", { textContent: strings.screen.scaleHint });
+const loadHint = el("p", { textContent: strings.screen.loadHint });
+
+/** Экран, на котором аквариум сейчас: физические размеры и масштаб. Нет данных – экран этого окна. */
+function targetScreen(): { width: number; height: number; dpr: number } {
+  const found = currentMonitor(monitorState);
+  if (found) return { width: found.width, height: found.height, dpr: found.scale };
+  return { width: screen.width * devicePixelRatio, height: screen.height * devicePixelRatio, dpr: devicePixelRatio };
+}
+
+function renderMonitors(): void {
+  const state = monitorState;
+  const primary = state
+    ? state.monitors.find((m) => m.primary) ?? state.monitors.find((m) => m.key === state.primary)
+    : undefined;
+  const options: [string, string][] = [
+    [AUTO, primary ? strings.screen.autoSize(primary.width, primary.height) : strings.screen.auto],
+  ];
+  // Выбранный монитор отключён: не сбрасываем выбор, а показываем его отдельным пунктом
+  const lost = !!state && state.selected !== "" && !state.monitors.some((m) => m.key === state.selected);
+  if (state) {
+    for (const m of state.monitors) {
+      options.push([m.key, strings.screen.option(strings.screen.name(m.key), m.width, m.height, Math.round(m.scale * 100), m.primary)]);
+    }
+    if (lost) options.push([state.selected, strings.screen.missing(strings.screen.name(state.selected))]);
+  }
+  monitorPicker.list.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+  monitorPicker.list.value = state?.selected || AUTO;
+  monitorPicker.list.disabled = !state;
+  monitorNote.hidden = !lost;
+  monitorErrorNote.hidden = !monitorError;
+}
+
+/** Применить состояние мониторов: от него зависят список, пропорции и размер символов предпросмотра */
+function applyMonitors(state: MonitorState): void {
+  monitorRevision++;
+  monitorState = state;
+  monitorError = false;
+  renderMonitors();
+  fit();
+  updateCellNote();
+}
+
+async function refreshMonitors(): Promise<void> {
+  const ticket = ++monitorRevision;
+  try {
+    const state = await invoke<MonitorState>("list_monitors");
+    if (ticket !== monitorRevision) return;
+    applyMonitors(state);
+  } catch {
+    if (ticket !== monitorRevision) return;
+    monitorError = true;
+    renderMonitors();
+  }
+}
+
+async function chooseMonitor(value: string): Promise<void> {
+  const ticket = ++chooseTicket;
+  const key = value === AUTO ? "" : value;
+  try {
+    const state = await invoke<MonitorState>("set_monitor", { key });
+    if (ticket !== chooseTicket) return;
+    applyMonitors(state);
+  } catch {
+    if (ticket !== chooseTicket) return;
+    // Выбор не сохранился: возвращаем в списке прежнее состояние
+    renderMonitors();
+    app.say(strings.screen.selectError);
+  }
+}
+
+/** Живая подпись: какой символ получится на экране аквариума */
+function updateCellNote(): void {
+  const target = targetScreen();
+  const cell = nearestCell(cellWidthFor(quality.cell, target.dpr, target.width, display.cellScale));
+  cellNote.textContent = strings.screen.cellNote(cell.w, cell.h, Math.round(target.width), Math.round(target.height));
+}
+
 const look = el("div", { className: "tab" });
 {
   const setting = (key: "dawn" | "sunset", label: string, min: number, max: number) => {
@@ -112,7 +213,12 @@ const look = el("div", { className: "tab" });
     s.set(settings[key]);
     return s.row;
   };
-  look.append(group(t.tabs.look, theme.row), group(strings.sun, setting("dawn", strings.dawn, 3, 11), setting("sunset", strings.sunset, 15, 23)));
+  look.append(
+    group(strings.screen.title, monitorPicker.row, monitorNote, monitorErrorNote),
+    group(strings.screen.largeTitle, cellScale.row, cellNote, cellHint, loadHint),
+    group(t.tabs.look, theme.row),
+    group(strings.sun, setting("dawn", strings.dawn, 3, 11), setting("sunset", strings.sunset, 15, 23)),
+  );
 }
 const tabs = { edit: edits.root, life: life.root, look, library: library.root };
 type Tab = keyof typeof tabs;
@@ -139,6 +245,8 @@ function openTab(next: Tab): void {
   if (next === tab) return;
   tab = next;
   if (tab === "library") library.opened();
+  // Список мониторов мог измениться, пока вкладка была закрыта
+  if (tab === "look") void refreshMonitors();
   update();
 }
 
@@ -323,7 +431,12 @@ function frame(stamp: number): void {
   hour.set(view.hour);
   now.disabled = view.live;
   time = stamp / 1000;
-  scene.resize(pixels, quality.cell * devicePixelRatio);
+  // Тот же размер, что у обоев, но в пикселях окна редактора: физический символ делим на
+  // масштаб экрана аквариума и умножаем на масштаб этого окна, чтобы предпросмотр не врал на HiDPI
+  const target = targetScreen();
+  const targetDpr = Number.isFinite(target.dpr) && target.dpr > 0 ? target.dpr : 1;
+  const desired = cellWidthFor(quality.cell, targetDpr, target.width, display.cellScale);
+  scene.resize(pixels, (desired / targetDpr) * devicePixelRatio);
   renderer.setTheme(themeById(file.theme));
   scene.draw(model!, { p: view.p, fade }, {
     time, hour: view.hour, dawn: settings.dawn, sunset: settings.sunset, current: file.generation.current, lamps: file.lamps,
@@ -332,10 +445,11 @@ function frame(stamp: number): void {
   overlay(file);
 }
 
-// Те же пропорции, что у экрана: на рабочем столе всё встанет так же
+// Те же пропорции, что у экрана аквариума: на рабочем столе всё встанет так же
 const fit = () => {
   const box = byId("space").getBoundingClientRect();
-  const ratio = screen.width / screen.height;
+  const target = targetScreen();
+  const ratio = target.width > 0 && target.height > 0 ? target.width / target.height : screen.width / screen.height;
   const w = Math.min(box.width, box.height * ratio);
   stage.style.width = `${Math.floor(w)}px`;
   stage.style.height = `${Math.floor(w / ratio)}px`;
@@ -343,8 +457,25 @@ const fit = () => {
 new ResizeObserver(fit).observe(byId("space"));
 
 document.title = strings.title;
-void listen<string>("aquarium-quality", (event) => { quality = qualityOf(event.payload); });
-void invoke<string>("get_quality").then((name) => { quality = qualityOf(name); }).catch(() => {});
+void listen<string>("aquarium-quality", (event) => {
+  quality = qualityOf(event.payload);
+  updateCellNote();
+});
+void invoke<string>("get_quality").then((name) => {
+  quality = qualityOf(name);
+  updateCellNote();
+}).catch(() => {});
+// Мониторы: событие при выборе и смене набора экранов; список – при старте, открытии вкладки «Вид» и возврате в окно
+void listen<MonitorState>("aquarium-monitors", (event) => applyMonitors(event.payload));
+window.addEventListener("focus", () => void refreshMonitors());
+watchDisplay((value) => {
+  display = value;
+  cellScale.set(value.cellScale);
+  updateCellNote();
+});
+renderMonitors();
+updateCellNote();
+void refreshMonitors();
 link.onmessage = (e: MessageEvent<Snapshot>) => {
   if (e.data.type !== "snapshot") return;
   if (e.data.file?.id !== store.file?.id) {

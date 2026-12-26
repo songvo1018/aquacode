@@ -2,6 +2,7 @@ import "./wallpaper.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createModel, type AquariumModel } from "../core/state";
+import { cellWidthFor, loadDisplay, watchDisplay } from "../demo/display";
 import { qualityOf } from "../demo/quality";
 import { firstLamp } from "../demo/sample";
 import { loadSettings, watchSettings } from "../demo/settings";
@@ -11,6 +12,7 @@ import { observePixels } from "../renderer/pixels";
 import { Renderer } from "../renderer/renderer";
 import { modelKey, Scene } from "../renderer/scene";
 import { openLink, type Command } from "./link";
+import { currentMonitor, type MonitorState } from "./monitors";
 import { Session } from "./session";
 
 declare global {
@@ -26,6 +28,8 @@ const canvas = document.querySelector<HTMLCanvasElement>("#aquarium")!;
 const scene = new Scene(new Renderer(canvas, DEPTH));
 const link = openLink();
 let settings = loadSettings();
+let display = loadDisplay();
+let monitorState: MonitorState | null = null;
 let quality = qualityOf("normal");
 let pixels = { w: 1, h: 1 };
 let timer = 0;
@@ -51,6 +55,17 @@ const session = new Session(
   },
 );
 
+/** Размеры и масштаб выбранного монитора из оболочки. Без них – метрики этого окна. */
+function targetScreen(): { width: number; dpr: number } {
+  const monitor = currentMonitor(monitorState);
+  if (monitor && monitor.width > 0 && monitor.scale > 0) return { width: monitor.width, dpr: monitor.scale };
+  const width = screen.width * devicePixelRatio;
+  return {
+    width: Number.isFinite(width) && width > 0 ? width : 0,
+    dpr: Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1,
+  };
+}
+
 function draw(now: number): void {
   const { p, fade } = session.view();
   const { file } = session;
@@ -59,7 +74,8 @@ function draw(now: number): void {
     key = modelKey(file);
     model = createModel(file);
   }
-  scene.resize(pixels, quality.cell * devicePixelRatio);
+  const target = targetScreen();
+  scene.resize(pixels, cellWidthFor(quality.cell, target.dpr, target.width, display.cellScale));
   scene.renderer.setTheme(themeById(file.theme));
   const clock = new Date();
   const hour = clock.getHours() + clock.getMinutes() / 60 + clock.getSeconds() / 3600;
@@ -102,6 +118,17 @@ watchSettings((changed) => {
   settings = changed;
   refresh();
 });
+watchDisplay((changed) => {
+  display = changed;
+  refresh();
+});
+/** Список мониторов и выбранный экран приходят из оболочки: от них зависит размер символов */
+function setMonitors(state: MonitorState): void {
+  monitorState = state;
+  refresh();
+}
+void listen<MonitorState>("aquarium-monitors", (event) => setMonitors(event.payload));
+void invoke<MonitorState>("list_monitors").then(setMonitors).catch(() => {});
 void listen<string>("aquarium-quality", (event) => setQuality(event.payload));
 window.aquacodeToggleFreeze = () => {
   const { file } = session;

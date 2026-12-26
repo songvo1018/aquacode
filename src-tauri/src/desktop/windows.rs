@@ -5,14 +5,12 @@ use std::mem::size_of;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use tauri::window::Monitor;
 use tauri::WebviewWindow;
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MapWindowPoints, MonitorFromPoint, RedrawWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-    RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
-};
+use windows::Win32::Graphics::Gdi::{MapWindowPoints, RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE};
 use windows::Win32::System::Power::{
     GetSystemPowerStatus, PowerSettingRegisterNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
     POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
@@ -75,17 +73,33 @@ fn find_layer() -> Option<HWND> {
     }
 }
 
-fn primary_monitor() -> Option<MONITORINFO> {
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info)
+/// Прямоугольник выбранного монитора в физических координатах рабочего стола.
+fn monitor_rect(monitor: &Monitor) -> RECT {
+    let size = monitor.size();
+    let position = monitor.position();
+    RECT {
+        left: position.x,
+        top: position.y,
+        right: position.x + size.width as i32,
+        bottom: position.y + size.height as i32,
     }
 }
 
-/// Растягивает окно на основной монитор, если оно стоит не так.
-fn fit(window: HWND) {
-    let Some(want) = primary_monitor().map(|m| m.rcMonitor) else { return };
+/// Рабочая область выбранного монитора: развёрнутое окно закрывает именно её, а не весь монитор.
+fn work_rect(monitor: &Monitor) -> RECT {
+    let area = monitor.work_area();
+    RECT {
+        left: area.position.x,
+        top: area.position.y,
+        right: area.position.x + area.size.width as i32,
+        bottom: area.position.y + area.size.height as i32,
+    }
+}
+
+/// Растягивает окно на выбранный монитор, если оно стоит не так.
+fn fit(window: HWND, target: Option<&Monitor>) {
+    let Some(monitor) = target else { return };
+    let want = monitor_rect(monitor);
     unsafe {
         let mut now = RECT::default();
         if GetWindowRect(window, &mut now).is_ok() && now == want {
@@ -101,7 +115,7 @@ fn fit(window: HWND) {
     }
 }
 
-pub fn attach(window: &WebviewWindow) -> Result<(), Box<dyn Error>> {
+pub fn attach(window: &WebviewWindow, target: Option<&Monitor>) -> Result<(), Box<dyn Error>> {
     let window = hwnd(window).ok_or("window is gone")?;
     unsafe {
         let progman = FindWindowW(w!("Progman"), None)?;
@@ -115,7 +129,7 @@ pub fn attach(window: &WebviewWindow) -> Result<(), Box<dyn Error>> {
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
-    fit(window);
+    fit(window, target);
     Ok(())
 }
 
@@ -125,18 +139,18 @@ pub fn show(window: &WebviewWindow) {
     }
 }
 
-/// Следит за размером. false – окно пропало вместе с Проводником.
-pub fn keep(window: &WebviewWindow) -> bool {
+/// Следит за размером и выбранным монитором. false – окно пропало вместе с Проводником.
+pub fn keep(window: &WebviewWindow, target: Option<&Monitor>) -> bool {
     let Some(window) = hwnd(window) else { return false };
     if unsafe { GetParent(window) }.is_err() {
         return false;
     }
-    fit(window);
+    fit(window, target);
     true
 }
 
-pub fn visible(_: &WebviewWindow) -> bool {
-    DISPLAY_ON.load(Ordering::Relaxed) && !locked() && (IGNORE_COVER.load(Ordering::Relaxed) || !covered())
+pub fn visible(_: &WebviewWindow, target: Option<&Monitor>) -> bool {
+    DISPLAY_ON.load(Ordering::Relaxed) && !locked() && (IGNORE_COVER.load(Ordering::Relaxed) || !covered(target))
 }
 
 /// Работа от батареи: 0 – от батареи, 1 – от сети, 255 – неизвестно.
@@ -163,15 +177,15 @@ struct Cover {
     found: bool,
 }
 
-/// Есть ли окно, закрывающее всю рабочую область основного монитора.
-fn covered() -> bool {
+/// Есть ли окно, закрывающее всю рабочую область выбранного монитора.
+fn covered(target: Option<&Monitor>) -> bool {
     unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
         let cover = unsafe { &mut *(data.0 as *mut Cover) };
         cover.found = unsafe { hides(window, &cover.work) };
         (!cover.found).into()
     }
-    let Some(monitor) = primary_monitor() else { return true };
-    let mut cover = Cover { work: monitor.rcWork, found: false };
+    let Some(monitor) = target else { return true };
+    let mut cover = Cover { work: work_rect(monitor), found: false };
     unsafe { let _ = EnumWindows(Some(visit), LPARAM(&mut cover as *mut _ as isize)); }
     cover.found
 }
