@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $project 'src-tauri\target\release\aquacode.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
-  throw "Нет релизной сборки: $exe. Сначала выполните npm run tauri -- build --bundles nsis."
+  throw "Нет релизной сборки: $exe. Сначала выполните npm run tauri build."
 }
 if (Get-Process aquacode -ErrorAction SilentlyContinue) {
   throw 'Аквариум уже запущен. Закройте его и повторите замер.'
